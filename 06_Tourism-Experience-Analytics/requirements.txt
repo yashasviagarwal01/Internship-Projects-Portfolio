@@ -6,4 +6,4 @@ joblib
 plotly
 openpyxl
 huggingface_hub
-python-3.11
+
