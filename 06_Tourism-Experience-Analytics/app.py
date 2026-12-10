@@ -3,6 +3,7 @@ import streamlit as st
 import pandas as pd
 import joblib
 import plotly.express as px
+from huggingface_hub import hf_hub_download
 
 st.set_page_config(
     page_title="Tourism Analytics | InsightHub",
@@ -10,8 +11,26 @@ st.set_page_config(
     layout="wide"
 )
 
-# Load trained models and datasets
-artifacts = joblib.load("tourism_models.pkl")
+# Download and load the trained model artifact from Hugging Face
+@st.cache_resource(show_spinner="Downloading tourism model... Please wait.")
+def load_artifacts():
+    model_path = hf_hub_download(
+        repo_id="yashasvi02/tourism-experience-model",
+        filename="tourism_models.pkl",
+        repo_type="model"
+    )
+    return joblib.load(model_path)
+
+try:
+    artifacts = load_artifacts()
+except Exception as e:
+    st.error("The model file could not be downloaded or loaded from Hugging Face.")
+    st.info(
+        "Check that the repository is public and that the file is named "
+        "`tourism_models.pkl` in the repository's main branch."
+    )
+    st.exception(e)
+    st.stop()
 
 reg_model = artifacts["reg_model"]
 clf_model = artifacts["clf_model"]
