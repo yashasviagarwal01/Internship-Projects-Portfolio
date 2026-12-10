@@ -1,390 +1,504 @@
 
 import streamlit as st
 import pandas as pd
+import numpy as np
 import joblib
 import plotly.express as px
 from huggingface_hub import hf_hub_download
 
+# ---------------- PAGE CONFIG ----------------
+
 st.set_page_config(
-    page_title="Tourism Analytics | InsightHub",
+    page_title="EstateIQ | Tourism Experience Analytics",
     page_icon="🌍",
     layout="wide"
 )
 
-# Download and load the trained model artifact from Hugging Face
-@st.cache_resource(show_spinner="Downloading tourism model... Please wait.")
-def load_artifacts():
-    model_path = hf_hub_download(
-        repo_id="yashasvi02/tourism-experience-model",
-        filename="tourism_models.pkl",
-        repo_type="model"
-    )
-    return joblib.load(model_path)
+# ---------------- CUSTOM CSS ----------------
 
-try:
-    artifacts = load_artifacts()
-except Exception as e:
-    st.error("The model file could not be downloaded or loaded from Hugging Face.")
-    st.info(
-        "Check that the repository is public and that the file is named "
-        "`tourism_models.pkl` in the repository's main branch."
-    )
-    st.exception(e)
-    st.stop()
-
-reg_model = artifacts["reg_model"]
-clf_model = artifacts["clf_model"]
-le = artifacts["label_encoder"]
-attraction_stats = artifacts["attraction_stats"]
-user_data = artifacts["user_data"]
-item_data = artifacts["item_data"]
-type_data = artifacts["type_data"]
-
-# Theme styling
 st.markdown("""
 <style>
 .stApp {
-    background-color: #0b1220;
-    color: #f1f5f9;
+    background-color: #0b1120;
+    color: #ffffff;
 }
-[data-testid="stSidebar"] {
-    background-color: #111c30;
-}
-[data-testid="stSidebar"] * {
-    color: #e2e8f0 !important;
+section[data-testid="stSidebar"] {
+    background-color: #111c32;
 }
 h1, h2, h3 {
-    color: #f8fafc !important;
+    color: #35d0ba !important;
 }
-p, label {
-    color: #cbd5e1;
-}
-[data-testid="stMetric"] {
-    background: #17243a;
-    border: 1px solid #263b56;
+div[data-testid="stMetric"] {
+    background-color: #17243b;
     padding: 18px;
     border-radius: 12px;
+    border: 1px solid #263957;
 }
-[data-testid="stMetricValue"] {
-    color: #2dd4bf;
+div[data-testid="stMetricLabel"] {
+    color: #a9bad0;
+}
+div[data-testid="stMetricValue"] {
+    color: #35d0ba;
 }
 .stButton button {
-    background: #0d9488;
+    background-color: #16a995;
     color: white;
-    border: none;
     border-radius: 8px;
-    padding: 9px 20px;
-}
-.stButton button:hover {
-    background: #0f766e;
-    color: white;
+    border: none;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# Sidebar
-st.sidebar.markdown("# 🌍 InsightHub")
-st.sidebar.caption("TOURISM EXPERIENCE ANALYTICS")
-st.sidebar.divider()
+
+# ---------------- LOAD MODEL FROM HUGGING FACE ----------------
+
+@st.cache_resource
+def load_artifacts():
+    model_path = hf_hub_download(
+        repo_id="yashasvi02/tourism-experience-model",
+        filename="tourism_models.pkl"
+    )
+    return joblib.load(model_path)
+
+
+try:
+    artifacts = load_artifacts()
+
+    reg_model = artifacts["reg_model"]
+    clf_model = artifacts["clf_model"]
+    le = artifacts["label_encoder"]
+
+    reg_features = artifacts["reg_features"]
+    clf_features = artifacts["clf_features"]
+
+    attraction_stats = artifacts["attraction_stats"]
+    user_data = artifacts["user_data"]
+    item_data = artifacts["item_data"]
+    type_data = artifacts["type_data"]
+
+except Exception as e:
+    st.error("Unable to load the machine learning model.")
+    st.exception(e)
+    st.stop()
+
+
+# ---------------- HELPER FUNCTIONS ----------------
+
+def get_column(df, possible_names):
+    for name in possible_names:
+        if name in df.columns:
+            return name
+    return None
+
+
+def make_feature_row(features, user_row, attraction_row,
+                     visit_year, visit_month):
+
+    values = {}
+
+    for feature in features:
+        if feature in user_row.index:
+            values[feature] = user_row[feature]
+        elif feature in attraction_row.index:
+            values[feature] = attraction_row[feature]
+        elif feature == "VisitYear":
+            values[feature] = visit_year
+        elif feature == "VisitMonth":
+            values[feature] = visit_month
+        else:
+            values[feature] = 0
+
+    return pd.DataFrame([values], columns=features)
+
+
+# ---------------- SIDEBAR ----------------
+
+st.sidebar.title("🌍 Tourism Analytics")
+st.sidebar.caption("Machine Learning & Recommendation System")
 
 page = st.sidebar.radio(
-    "NAVIGATION",
+    "Navigation",
     [
-        "🏠 Dashboard",
-        "📊 Explore Data",
-        "⭐ Rating Prediction",
-        "🎯 Visit Mode Prediction",
-        "💡 Recommendations"
+        "Dashboard",
+        "Explore Data",
+        "Rating Prediction",
+        "Visit Mode Prediction",
+        "Recommendations"
     ]
 )
 
-st.sidebar.divider()
-st.sidebar.caption("Machine Learning • Data Analytics")
+st.sidebar.markdown("---")
+st.sidebar.info("Tourism Experience Analytics Project")
 
-# Prepare data
-total_visits = int(attraction_stats["Total_Visits"].sum())
-total_attractions = item_data["AttractionId"].nunique()
-total_users = user_data["UserId"].nunique()
-avg_rating = attraction_stats["Average_Rating"].mean()
 
-# Dashboard
-if page == "🏠 Dashboard":
+# ---------------- DASHBOARD ----------------
 
-    st.title("Tourism Experience Dashboard")
-    st.markdown("### Discover insights. Understand visitors. Predict experiences.")
-    st.divider()
+if page == "Dashboard":
 
-    c1, c2, c3, c4 = st.columns(4)
+    st.title("🌍 Tourism Experience Analytics")
+    st.write("Explore tourism trends, attraction ratings and visitor insights.")
 
-    c1.metric("Total Visits", f"{total_visits:,}")
-    c2.metric("Total Attractions", f"{total_attractions:,}")
-    c3.metric("Total Users", f"{total_users:,}")
-    c4.metric("Average Rating", f"{avg_rating:.2f} / 5")
+    col1, col2, col3 = st.columns(3)
 
-    st.divider()
-    st.subheader("Tourism at a Glance")
+    col1.metric(
+        "Total Users",
+        f"{len(user_data):,}"
+    )
 
-    left, right = st.columns(2)
+    col2.metric(
+        "Total Attractions",
+        f"{len(item_data):,}"
+    )
 
-    with left:
-        top = attraction_stats.nlargest(10, "Total_Visits")
-        fig = px.bar(
-            top,
-            x="Total_Visits",
-            y="Attraction",
-            orientation="h",
-            title="Top 10 Most Visited Attractions",
-            color="Total_Visits",
-            color_continuous_scale="Teal"
+    col3.metric(
+        "Attraction Types",
+        f"{len(type_data):,}"
+    )
+
+    st.markdown("---")
+
+    st.subheader("Top 10 Popular Attractions")
+
+    if "Total_Visits" in attraction_stats.columns:
+        top_attractions = attraction_stats.nlargest(
+            10, "Total_Visits"
         )
-        fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0b1220",
-            plot_bgcolor="#0b1220",
-            yaxis={"categoryorder": "total ascending"}
-        )
-        st.plotly_chart(fig, use_container_width=True)
 
-    with right:
+        name_col = get_column(
+            top_attractions,
+            ["Attraction", "AttractionName"]
+        )
+
+        if name_col:
+            fig = px.bar(
+                top_attractions,
+                x=name_col,
+                y="Total_Visits",
+                color="Total_Visits",
+                title="Most Visited Attractions"
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Average Attraction Ratings")
+
+    if "Average_Rating" in attraction_stats.columns:
         fig = px.histogram(
             attraction_stats,
             x="Average_Rating",
             nbins=10,
-            title="Attraction Rating Distribution",
-            color_discrete_sequence=["#2dd4bf"]
-        )
-        fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0b1220",
-            plot_bgcolor="#0b1220"
+            title="Distribution of Average Ratings"
         )
         st.plotly_chart(fig, use_container_width=True)
 
-# Explore Data
-elif page == "📊 Explore Data":
+    st.success("Explore the different sections using the sidebar.")
 
-    st.title("Explore Tourism Data")
-    st.write("Analyse attractions, popularity and visitor ratings.")
-    st.divider()
 
-    data = attraction_stats.merge(
-        type_data,
-        on="AttractionTypeId",
-        how="left"
+# ---------------- EXPLORE DATA ----------------
+
+elif page == "Explore Data":
+
+    st.title("📊 Explore Tourism Data")
+
+    dataset_name = st.selectbox(
+        "Select Dataset",
+        [
+            "Attraction Statistics",
+            "Users",
+            "Attractions",
+            "Attraction Types"
+        ]
     )
 
-    types = ["All"] + sorted(
-        data["AttractionType"].dropna().unique().tolist()
+    data_options = {
+        "Attraction Statistics": attraction_stats,
+        "Users": user_data,
+        "Attractions": item_data,
+        "Attraction Types": type_data
+    }
+
+    selected_data = data_options[dataset_name]
+
+    st.subheader(dataset_name)
+
+    st.write("Dataset Shape:", selected_data.shape)
+
+    st.dataframe(
+        selected_data,
+        use_container_width=True
     )
 
-    selected_type = st.selectbox("Filter by Attraction Type", types)
-
-    if selected_type != "All":
-        data = data[data["AttractionType"] == selected_type]
+    st.subheader("Dataset Information")
 
     col1, col2 = st.columns(2)
 
-    with col1:
-        fig = px.bar(
-            data.nlargest(10, "Total_Visits"),
-            x="Attraction",
-            y="Total_Visits",
-            title="Most Popular Attractions",
-            color="Total_Visits",
-            color_continuous_scale="Teal"
+    col1.metric("Total Rows", selected_data.shape[0])
+    col2.metric("Total Columns", selected_data.shape[1])
+
+    st.subheader("Missing Values")
+
+    missing = selected_data.isnull().sum()
+
+    st.dataframe(
+        missing.reset_index().rename(
+            columns={"index": "Column", 0: "Missing Values"}
+        ),
+        use_container_width=True
+    )
+
+
+# ---------------- RATING PREDICTION ----------------
+
+elif page == "Rating Prediction":
+
+    st.title("⭐ Attraction Rating Prediction")
+
+    st.write(
+        "Predict the expected rating of a tourist attraction "
+        "using the trained Machine Learning model."
+    )
+
+    user_id_col = get_column(user_data, ["UserId"])
+    attraction_id_col = get_column(item_data, ["AttractionId"])
+    attraction_name_col = get_column(
+        item_data, ["Attraction", "AttractionName"]
+    )
+
+    if user_id_col and attraction_id_col:
+
+        selected_user = st.selectbox(
+            "Select User",
+            user_data[user_id_col].dropna().unique()
         )
-        fig.update_layout(template="plotly_dark")
-        st.plotly_chart(fig, use_container_width=True)
 
-    with col2:
-        fig = px.scatter(
-            data,
-            x="Total_Visits",
-            y="Average_Rating",
-            hover_name="Attraction",
-            title="Popularity vs Average Rating",
-            color="Average_Rating",
-            color_continuous_scale="Teal"
+        user_row = user_data[
+            user_data[user_id_col] == selected_user
+        ].iloc[0]
+
+        if attraction_name_col:
+            selected_name = st.selectbox(
+                "Select Attraction",
+                item_data[attraction_name_col].dropna().unique()
+            )
+
+            attraction_row = item_data[
+                item_data[attraction_name_col] == selected_name
+            ].iloc[0]
+        else:
+            selected_id = st.selectbox(
+                "Select Attraction ID",
+                item_data[attraction_id_col].dropna().unique()
+            )
+
+            attraction_row = item_data[
+                item_data[attraction_id_col] == selected_id
+            ].iloc[0]
+
+        col1, col2 = st.columns(2)
+
+        year = col1.number_input(
+            "Visit Year", min_value=2000, max_value=2035,
+            value=2026
         )
-        fig.update_layout(template="plotly_dark")
-        st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Attraction Details")
-    st.dataframe(data, use_container_width=True, hide_index=True)
+        month = col2.selectbox(
+            "Visit Month", list(range(1, 13))
+        )
 
-# Rating Prediction
-elif page == "⭐ Rating Prediction":
+        if st.button("Predict Attraction Rating"):
 
-    st.title("Attraction Rating Prediction")
-    st.write("Predict the expected rating using the trained ML model.")
-    st.divider()
-
-    with st.form("rating_form"):
-        c1, c2 = st.columns(2)
-
-        with c1:
-            year = st.number_input(
-                "Visit Year", 2000, 2035, 2026
-            )
-            month = st.selectbox("Visit Month", range(1, 13))
-            uid = st.selectbox(
-                "Select User",
-                user_data["UserId"].unique()
+            input_data = make_feature_row(
+                reg_features,
+                user_row,
+                attraction_row,
+                year,
+                month
             )
 
-        with c2:
-            aid = st.selectbox(
-                "Select Attraction",
-                item_data["AttractionId"].unique()
+            prediction = reg_model.predict(input_data)[0]
+
+            st.success(
+                f"Predicted Attraction Rating: {prediction:.2f} / 5"
             )
 
-        submit = st.form_submit_button("Predict Rating")
-
-    if submit:
-        selected_item = item_data[
-            item_data["AttractionId"] == aid
-        ].iloc[0]
-
-        selected_user = user_data[
-            user_data["UserId"] == uid
-        ].iloc[0]
-
-        features = pd.DataFrame([{
-            "VisitYear": year,
-            "VisitMonth": month,
-            "UserId": uid,
-            "AttractionId": aid,
-            "AttractionTypeId": selected_item["AttractionTypeId"],
-            "ContinentId": selected_user["ContinentId"],
-            "RegionId": selected_user["RegionId"],
-            "CountryId": selected_user["CountryId"],
-            "CityId": selected_user["CityId"]
-        }])
-
-        features = features[artifacts["reg_features"]]
-        prediction = reg_model.predict(features)[0]
-
-        st.success(f"Predicted Rating: {prediction:.2f} / 5")
-
-# Visit Mode Prediction
-elif page == "🎯 Visit Mode Prediction":
-
-    st.title("Visitor Mode Prediction")
-    st.write("Predict the likely mode of travel using Machine Learning.")
-    st.divider()
-
-    with st.form("mode_form"):
-        c1, c2 = st.columns(2)
-
-        with c1:
-            year = st.number_input(
-                "Visit Year", 2000, 2035, 2026,
-                key="visit_year"
-            )
-            month = st.selectbox(
-                "Visit Month", range(1, 13),
-                key="visit_month"
-            )
-            uid = st.selectbox(
-                "Select User",
-                user_data["UserId"].unique(),
-                key="visit_user"
+            st.progress(
+                float(np.clip(prediction / 5, 0, 1))
             )
 
-        with c2:
-            aid = st.selectbox(
-                "Select Attraction",
-                item_data["AttractionId"].unique(),
-                key="visit_attraction"
-            )
-
-        submit = st.form_submit_button("Predict Visit Mode")
-
-    if submit:
-        selected_item = item_data[
-            item_data["AttractionId"] == aid
-        ].iloc[0]
-
-        selected_user = user_data[
-            user_data["UserId"] == uid
-        ].iloc[0]
-
-        features = pd.DataFrame([{
-            "VisitYear": year,
-            "VisitMonth": month,
-            "UserId": uid,
-            "AttractionId": aid,
-            "AttractionTypeId": selected_item["AttractionTypeId"],
-            "ContinentId": selected_user["ContinentId"],
-            "RegionId": selected_user["RegionId"],
-            "CountryId": selected_user["CountryId"],
-            "CityId": selected_user["CityId"]
-        }])
-
-        features = features[artifacts["clf_features"]]
-        prediction = clf_model.predict(features)[0]
-        result = le.inverse_transform([prediction])[0]
-
-        st.success(f"Predicted Visit Mode: {result}")
-
-# Recommendations
-elif page == "💡 Recommendations":
-
-    st.title("Attraction Recommendations")
-    st.write("Discover popular and highly rated tourist attractions.")
-    st.divider()
-
-    data = attraction_stats.merge(
-        type_data,
-        on="AttractionTypeId",
-        how="left"
-    )
-
-    min_rating = st.slider(
-        "Minimum Average Rating",
-        0.0, 5.0, 3.0, 0.5
-    )
-
-    types = ["All"] + sorted(
-        data["AttractionType"].dropna().unique().tolist()
-    )
-
-    selected_type = st.selectbox(
-        "Choose Attraction Category", types
-    )
-
-    data = data[data["Average_Rating"] >= min_rating]
-
-    if selected_type != "All":
-        data = data[data["AttractionType"] == selected_type]
-
-    data = data.sort_values(
-        ["Average_Rating", "Total_Visits"],
-        ascending=False
-    ).head(12)
-
-    if data.empty:
-        st.warning("No attractions found. Try changing the filters.")
     else:
-        for start in range(0, len(data), 3):
-            cols = st.columns(3)
+        st.error("Required UserId or AttractionId column not found.")
 
-            for col, (_, row) in zip(
-                cols, data.iloc[start:start + 3].iterrows()
-            ):
-                with col:
-                    with st.container(border=True):
-                        st.markdown(f"### 📍 {row['Attraction']}")
-                        st.caption(str(row["AttractionType"]))
-                        st.metric(
-                            "Average Rating",
-                            f"{row['Average_Rating']:.2f} / 5"
-                        )
-                        st.caption(
-                            f"Total Visits: {int(row['Total_Visits']):,}"
-                        )
 
-    st.caption(
-        "Recommendations are ranked using average attraction rating "
-        "and total visits."
+# ---------------- VISIT MODE PREDICTION ----------------
+
+elif page == "Visit Mode Prediction":
+
+    st.title("👨‍👩‍👧 Visit Mode Prediction")
+
+    st.write(
+        "Predict the visitor's travel mode using the "
+        "trained classification model."
     )
+
+    user_id_col = get_column(user_data, ["UserId"])
+    attraction_id_col = get_column(item_data, ["AttractionId"])
+    attraction_name_col = get_column(
+        item_data, ["Attraction", "AttractionName"]
+    )
+
+    if user_id_col and attraction_id_col:
+
+        selected_user = st.selectbox(
+            "Select User",
+            user_data[user_id_col].dropna().unique(),
+            key="mode_user"
+        )
+
+        user_row = user_data[
+            user_data[user_id_col] == selected_user
+        ].iloc[0]
+
+        if attraction_name_col:
+            selected_name = st.selectbox(
+                "Select Attraction",
+                item_data[attraction_name_col].dropna().unique(),
+                key="mode_attraction"
+            )
+
+            attraction_row = item_data[
+                item_data[attraction_name_col] == selected_name
+            ].iloc[0]
+        else:
+            selected_id = st.selectbox(
+                "Select Attraction ID",
+                item_data[attraction_id_col].dropna().unique(),
+                key="mode_attraction_id"
+            )
+
+            attraction_row = item_data[
+                item_data[attraction_id_col] == selected_id
+            ].iloc[0]
+
+        col1, col2 = st.columns(2)
+
+        year = col1.number_input(
+            "Visit Year", min_value=2000, max_value=2035,
+            value=2026,
+            key="mode_year"
+        )
+
+        month = col2.selectbox(
+            "Visit Month",
+            list(range(1, 13)),
+            key="mode_month"
+        )
+
+        if st.button("Predict Visit Mode"):
+
+            input_data = make_feature_row(
+                clf_features,
+                user_row,
+                attraction_row,
+                year,
+                month
+            )
+
+            prediction = clf_model.predict(input_data)
+
+            predicted_mode = le.inverse_transform(
+                prediction.astype(int)
+            )[0]
+
+            st.success(
+                f"Predicted Visit Mode: {predicted_mode}"
+            )
+
+    else:
+        st.error("Required UserId or AttractionId column not found.")
+
+
+# ---------------- RECOMMENDATIONS ----------------
+
+elif page == "Recommendations":
+
+    st.title("🎯 Personalized Attraction Recommendations")
+
+    st.write(
+        "Find popular attractions based on ratings and visitor activity."
+    )
+
+    rating_col = get_column(
+        attraction_stats,
+        ["Average_Rating"]
+    )
+
+    visits_col = get_column(
+        attraction_stats,
+        ["Total_Visits"]
+    )
+
+    name_col = get_column(
+        attraction_stats,
+        ["Attraction", "AttractionName"]
+    )
+
+    if rating_col and visits_col:
+
+        min_rating = st.slider(
+            "Minimum Average Rating",
+            min_value=0.0,
+            max_value=5.0,
+            value=3.0,
+            step=0.5
+        )
+
+        recommendations = attraction_stats[
+            attraction_stats[rating_col] >= min_rating
+        ].sort_values(
+            by=visits_col,
+            ascending=False
+        )
+
+        st.subheader("Recommended Attractions")
+
+        if recommendations.empty:
+            st.warning("No attractions found for this rating.")
+        else:
+            for _, row in recommendations.head(15).iterrows():
+
+                with st.container(border=True):
+
+                    if name_col:
+                        st.subheader(str(row[name_col]))
+                    else:
+                        st.subheader(
+                            f"Attraction ID: {row.get('AttractionId', 'N/A')}"
+                        )
+
+                    col1, col2 = st.columns(2)
+
+                    col1.metric(
+                        "Average Rating",
+                        f"{row[rating_col]:.2f} / 5"
+                    )
+
+                    col2.metric(
+                        "Total Visits",
+                        f"{int(row[visits_col]):,}"
+                    )
+
+    else:
+        st.error(
+            "Rating or visit information is missing "
+            "from attraction statistics."
+        )
+
+
+# ---------------- FOOTER ----------------
+
+st.markdown("---")
+
+st.markdown(
+    "<center>Tourism Experience Analytics | "
+    "Machine Learning Project</center>",
+    unsafe_allow_html=True
+)
