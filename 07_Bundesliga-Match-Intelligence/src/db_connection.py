@@ -1,4 +1,3 @@
-
 import os
 import streamlit as st
 from dotenv import load_dotenv
@@ -23,10 +22,7 @@ connection_url = URL.create(
     query={"sslmode": "require"}
 )
 
-engine = create_engine(
-    connection_url,
-    pool_pre_ping=True
-)
+engine = create_engine(connection_url, pool_pre_ping=True)
 
 with engine.connect() as connection:
     result = connection.execute(text("SELECT current_database();"))
