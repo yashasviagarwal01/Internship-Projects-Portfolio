@@ -24,6 +24,7 @@ Through these projects, I aim to apply technical concepts to real-world datasets
 | 04 | [🏡 Real Estate Investment Advisor](./Real-Estate-Investment-Advisor/) · [Live App](https://estateiq-real-estate-advisor.streamlit.app/) | Python, Pandas, Scikit-learn, MLflow, Streamlit, Plotly | ✅ Completed |
 | 05 | [🚖 OLA Ride Insights](./05_OLA-Ride-Insights/) · [Live Dashboard](https://ola-business-insights.streamlit.app/) | Python, SQL Server, Power BI, Streamlit | ✅ Completed |
 | 06 | [🌍 Tourism Experience Analytics](./06_Tourism-Experience-Analytics/) · [Live App](https://tourism-ml-dashboard.streamlit.app/) · [Hugging Face Model](https://huggingface.co/yashasvi02/tourism-experience-model) | Python, Pandas, Scikit-learn, Machine Learning, Streamlit, Plotly | ✅ Completed |
+| 07 | [⚽ Bundesliga Match Intelligence](./07_Bundesliga-Match-Intelligence/) · [Live Dashboard](https://bundesliga-insights-yashasvi.streamlit.app/) | Python, Pandas, PostgreSQL, SQL, Streamlit, Plotly | ✅ Completed |
 
 ---
 
@@ -42,6 +43,8 @@ Through these projects, I aim to apply technical concepts to real-world datasets
 - 🗄️ SQL & MySQL
 - 🚀 Streamlit
 - 🤗 Hugging Face
+- 🐘 PostgreSQL
+- 📊 Plotly
 
 ---
 
@@ -50,26 +53,3 @@ Through these projects, I aim to apply technical concepts to real-world datasets
 Through these projects, I aim to:
 
 - Apply classroom knowledge to practical problems.
-- Work with real-world datasets.
-- Develop data cleaning and analysis skills.
-- Create meaningful visualizations and interactive dashboards.
-- Build predictive models using Machine Learning.
-- Improve analytical thinking and problem-solving abilities.
-- Gain industry-relevant project experience.
-
----
-
-## 📌 Note
-
-This portfolio will be continuously updated as I complete additional projects and develop new technical skills.
-
----
-
-## 📫 Connect With Me
-
-- **LinkedIn:** [Yashasvi Agarwal](https://www.linkedin.com/in/yashasvi-agarwal-3454a4324/)
-- **GitHub:** [yashasviagarwal01](https://github.com/yashasviagarwal01)
-
----
-
-⭐ Thank you for visiting my Internship Projects Portfolio!
