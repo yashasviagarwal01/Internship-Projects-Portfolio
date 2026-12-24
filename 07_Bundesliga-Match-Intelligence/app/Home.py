@@ -1,14 +1,9 @@
-
-import sys
+import json
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-from sqlalchemy import text
-from src.db_connection import engine
 
 
 # =============================================
@@ -22,9 +17,12 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = BASE_DIR / "data" / "raw"
+
 
 # =============================================
-# PROFESSIONAL DARK THEME
+# DARK THEME
 # =============================================
 
 st.markdown("""
@@ -41,13 +39,6 @@ st.markdown("""
 [data-testid="stSidebar"] {
     background-color: #111C2E;
     border-right: 1px solid #263B55;
-}
-[data-testid="stSidebar"] .block-container {
-    padding-top: 2rem;
-}
-[data-testid="stSidebar"] h2 {
-    white-space: nowrap;
-    font-size: 22px;
 }
 h1, h2, h3 {
     color: #F8FAFC !important;
@@ -91,10 +82,7 @@ div[data-testid="stPlotlyChart"] {
 hr {
     border-color: #263B55;
 }
-footer {
-    visibility: hidden;
-}
-#MainMenu {
+footer, #MainMenu {
     visibility: hidden;
 }
 </style>
@@ -102,77 +90,141 @@ footer {
 
 
 # =============================================
-# DATABASE
+# LOAD JSON DATA
 # =============================================
 
-@st.cache_data(ttl=300)
-def get_matches():
+@st.cache_data
+def load_matches():
 
-    query = text("""
-        SELECT
-            league_shortcut,
-            season_start_year,
-            matchday,
-            home_team_id,
-            away_team_id,
-            home_goals_ft,
-            away_goals_ft,
-            kickoff_utc
-        FROM fact_match
-        WHERE is_finished = TRUE
-          AND home_goals_ft IS NOT NULL
-          AND away_goals_ft IS NOT NULL
-    """)
+    records = []
 
-    return pd.read_sql(query, engine)
+    files = sorted(DATA_DIR.glob("*.json"))
+
+    if not files:
+        raise FileNotFoundError(
+            f"No JSON files found in {DATA_DIR}"
+        )
+
+    for file in files:
+
+        with open(file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        for match in data:
+
+            if not match.get("matchIsFinished"):
+                continue
+
+            results = match.get("matchResults") or []
+
+            final_result = next(
+                (
+                    r for r in results
+                    if r.get("resultTypeKind") == "After90Minutes"
+                ),
+                None
+            )
+
+            if final_result is None and results:
+                final_result = max(
+                    results,
+                    key=lambda x: x.get("resultOrderID", 0)
+                )
+
+            if final_result is None:
+                continue
+
+            home_goals = final_result.get("pointsTeam1")
+            away_goals = final_result.get("pointsTeam2")
+
+            if home_goals is None or away_goals is None:
+                continue
+
+            team1 = match.get("team1") or {}
+            team2 = match.get("team2") or {}
+            group = match.get("group") or {}
+
+            records.append({
+                "league_shortcut": match.get("leagueShortcut"),
+                "season_start_year": match.get("leagueSeason"),
+                "matchday": group.get("groupOrderID"),
+                "home_team": team1.get("teamName", "Unknown"),
+                "away_team": team2.get("teamName", "Unknown"),
+                "home_team_id": team1.get("teamId"),
+                "away_team_id": team2.get("teamId"),
+                "home_goals_ft": int(home_goals),
+                "away_goals_ft": int(away_goals),
+                "kickoff_utc": match.get("matchDateTimeUTC"),
+                "goals": match.get("goals") or []
+            })
+
+    df = pd.DataFrame(records)
+
+    if df.empty:
+        raise ValueError("No completed match data found.")
+
+    df["total_goals"] = (
+        df["home_goals_ft"] + df["away_goals_ft"]
+    )
+
+    df["kickoff_utc"] = pd.to_datetime(
+        df["kickoff_utc"],
+        errors="coerce",
+        utc=True
+    )
+
+    df["season_start_year"] = pd.to_numeric(
+        df["season_start_year"],
+        errors="coerce"
+    )
+
+    return df
 
 
-@st.cache_data(ttl=300)
-def get_teams():
+# =============================================
+# TOP SCORERS
+# =============================================
 
-    return pd.read_sql(
-        text("SELECT team_id, team_name FROM dim_team"),
-        engine
+def calculate_scorers(df):
+
+    scorer_list = []
+
+    for goals in df["goals"]:
+
+        for goal in goals:
+
+            name = goal.get("goalGetterName")
+
+            if not name:
+                continue
+
+            if goal.get("isOwnGoal") is True:
+                continue
+
+            scorer_list.append(name)
+
+    if not scorer_list:
+        return pd.DataFrame(columns=["scorer_name", "goals"])
+
+    return (
+        pd.Series(scorer_list)
+        .value_counts()
+        .head(10)
+        .rename_axis("scorer_name")
+        .reset_index(name="goals")
     )
 
 
-@st.cache_data(ttl=300)
-def get_scorers():
-
-    query = text("""
-        SELECT scorer_name, COUNT(*) AS goals
-        FROM fact_goal
-        WHERE scorer_name IS NOT NULL
-          AND TRIM(scorer_name) <> ''
-          AND (is_own_goal = FALSE OR is_own_goal IS NULL)
-        GROUP BY scorer_name
-        ORDER BY goals DESC
-        LIMIT 10
-    """)
-
-    return pd.read_sql(query, engine)
-
+# =============================================
+# LOAD DATA
+# =============================================
 
 try:
-    matches = get_matches()
-    teams = get_teams()
-    scorers = get_scorers()
-
-    if matches.empty:
-        st.error("No completed matches available.")
-        st.stop()
-
-    team_map = dict(zip(teams.team_id, teams.team_name))
-
-    matches["home_team"] = matches.home_team_id.map(team_map)
-    matches["away_team"] = matches.away_team_id.map(team_map)
-
-    matches["total_goals"] = (
-        matches.home_goals_ft + matches.away_goals_ft
-    )
+    matches = load_matches()
+    scorers = calculate_scorers(matches)
 
 except Exception as error:
-    st.error("Database connection failed.")
+    st.error("Unable to load Bundesliga JSON data.")
     st.exception(error)
     st.stop()
 
@@ -188,8 +240,8 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### DATA SOURCE")
-    st.write("OpenLigaDB API")
-    st.write("PostgreSQL Database")
+    st.write("OpenLigaDB JSON Files")
+    st.write("Local Data Processing")
 
     st.divider()
 
@@ -203,26 +255,26 @@ with st.sidebar:
     st.markdown("### ANALYTICS")
     st.write("Match Statistics")
     st.write("Team Performance")
-    st.write("Elo Rating")
-    st.write("Season Simulation")
+    st.write("Goal Scorers")
+    st.write("League Comparison")
 
     st.divider()
     st.caption("FOOTBALL DATA ANALYTICS")
 
 
 # =============================================
-# HERO SECTION - NATIVE STREAMLIT ONLY
+# HERO
 # =============================================
 
-st.caption("⚽ FOOTBALL ANALYTICS  /  DATA INTELLIGENCE")
+st.caption("⚽ FOOTBALL ANALYTICS / DATA INTELLIGENCE")
 
 st.title("BUNDESLIGA :green[INTELLIGENCE]")
 
 st.markdown(
-    "Match insights  •  Team performance  •  Predictive analytics"
+    "Match insights • Team performance • Predictive analytics"
 )
 
-st.caption("🟢 LIVE DATABASE  |  POSTGRESQL CONNECTED")
+st.caption("🟢 JSON DATA CONNECTED | OPENLIGADB")
 
 st.divider()
 
@@ -239,14 +291,16 @@ st.markdown(
 col1, col2 = st.columns(2)
 
 with col1:
+
     league = st.selectbox(
         "SELECT LEAGUE",
         ["All Leagues", "Bundesliga", "2. Bundesliga"]
     )
 
 with col2:
+
     seasons = sorted(
-        matches.season_start_year.dropna().unique(),
+        matches["season_start_year"].dropna().unique(),
         reverse=True
     )
 
@@ -259,17 +313,21 @@ with col2:
 df = matches.copy()
 
 if league == "Bundesliga":
-    df = df[df.league_shortcut == "bl1"]
+    df = df[df["league_shortcut"] == "bl1"]
 
 elif league == "2. Bundesliga":
-    df = df[df.league_shortcut == "bl2"]
+    df = df[df["league_shortcut"] == "bl2"]
 
 if season != "All Seasons":
-    df = df[df.season_start_year == int(season)]
+    df = df[
+        df["season_start_year"] == int(season)
+    ]
 
 if df.empty:
     st.warning("No data available for selected filters.")
     st.stop()
+
+scorers = calculate_scorers(df)
 
 
 # =============================================
@@ -277,12 +335,20 @@ if df.empty:
 # =============================================
 
 total_matches = len(df)
-total_goals = int(df.total_goals.sum())
-avg_goals = df.total_goals.mean()
+total_goals = int(df["total_goals"].sum())
+avg_goals = df["total_goals"].mean()
 
-home_wins = int((df.home_goals_ft > df.away_goals_ft).sum())
-draws = int((df.home_goals_ft == df.away_goals_ft).sum())
-away_wins = int((df.home_goals_ft < df.away_goals_ft).sum())
+home_wins = int(
+    (df["home_goals_ft"] > df["away_goals_ft"]).sum()
+)
+
+draws = int(
+    (df["home_goals_ft"] == df["away_goals_ft"]).sum()
+)
+
+away_wins = int(
+    (df["home_goals_ft"] < df["away_goals_ft"]).sum()
+)
 
 home_rate = home_wins / total_matches * 100
 
@@ -337,7 +403,7 @@ with left:
 
     season_goals = (
         df.groupby("season_start_year", as_index=False)
-        .total_goals.sum()
+        ["total_goals"].sum()
         .sort_values("season_start_year")
     )
 
@@ -414,7 +480,7 @@ league_df = (
     .reset_index()
 )
 
-league_df["League"] = league_df.league_shortcut.map({
+league_df["League"] = league_df["league_shortcut"].map({
     "bl1": "Bundesliga",
     "bl2": "2. Bundesliga"
 })
@@ -524,14 +590,16 @@ recent = df.sort_values(
 ).head(10).copy()
 
 recent["Score"] = (
-    recent.home_goals_ft.astype(int).astype(str)
+    recent["home_goals_ft"].astype(int).astype(str)
     + " - "
-    + recent.away_goals_ft.astype(int).astype(str)
+    + recent["away_goals_ft"].astype(int).astype(str)
 )
+
+recent["Season"] = recent["season_start_year"].astype("Int64")
 
 recent = recent[
     [
-        "season_start_year",
+        "Season",
         "matchday",
         "home_team",
         "Score",
@@ -561,6 +629,6 @@ st.dataframe(
 st.divider()
 
 st.caption(
-    "BUNDESLIGA MATCH INTELLIGENCE  •  "
-    "OPENLIGADB  •  PYTHON  •  POSTGRESQL  •  STREAMLIT"
+    "BUNDESLIGA MATCH INTELLIGENCE • "
+    "OPENLIGADB • PYTHON • PANDAS • STREAMLIT"
 )
