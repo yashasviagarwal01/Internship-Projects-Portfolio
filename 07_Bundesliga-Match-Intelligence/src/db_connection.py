@@ -1,30 +1,23 @@
-import os
+
 import streamlit as st
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import URL
+import pandas as pd
+from pathlib import Path
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = BASE_DIR / "data"
 
-def get_config(key):
-    try:
-        return st.secrets.get(key, os.getenv(key))
-    except Exception:
-        return os.getenv(key)
+@st.cache_data
+def load_data(filename):
+    file_path = DATA_DIR / filename
 
-connection_url = URL.create(
-    drivername="postgresql+psycopg2",
-    username=get_config("DB_USER"),
-    password=get_config("DB_PASSWORD"),
-    host=get_config("DB_HOST"),
-    port=int(get_config("DB_PORT") or 5432),
-    database=get_config("DB_NAME"),
-    query={"sslmode": "require"}
-)
+    if not file_path.exists():
+        st.error(f"Data file not found: {filename}")
+        return pd.DataFrame()
 
-engine = create_engine(connection_url, pool_pre_ping=True)
+    if file_path.suffix == ".csv":
+        return pd.read_csv(file_path)
 
-with engine.connect() as connection:
-    result = connection.execute(text("SELECT current_database();"))
-    print("Connected Database:", result.scalar())
-    print("PostgreSQL Connection Successful!")
+    if file_path.suffix == ".json":
+        return pd.read_json(file_path)
+
+    return pd.DataFrame()
