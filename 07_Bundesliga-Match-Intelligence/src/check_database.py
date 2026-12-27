@@ -1,14 +1,11 @@
 
-from sqlalchemy import text
 from pathlib import Path
 import json
-import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = BASE_DIR / "data" / "raw"
 
-from db_connection import engine
-
-files = list(Path("data/raw").glob("*.json"))
+files = list(DATA_DIR.glob("*.json"))
 
 print("Total JSON files:", len(files))
 
@@ -21,17 +18,9 @@ for file in files:
 
 print("Total match records:", total_matches)
 
-query = text("""
-    SELECT table_name
-    FROM information_schema.tables
-    WHERE table_schema = 'public'
-    ORDER BY table_name;
-""")
+print("\nJSON files found:")
 
-with engine.connect() as connection:
-    tables = connection.execute(query).fetchall()
+for file in files:
+    print("-", file.name)
 
-print("\nPostgreSQL Tables:")
-
-for table in tables:
-    print("-", table[0])
+print("\nData check completed successfully!")
