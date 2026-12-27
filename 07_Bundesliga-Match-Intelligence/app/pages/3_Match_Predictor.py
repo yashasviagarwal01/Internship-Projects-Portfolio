@@ -1,168 +1,236 @@
-
-import sys
+import json
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-import math
-from sqlalchemy import text
-from src.db_connection import engine
 
-st.set_page_config(page_title="Match Predictor", layout="wide")
+st.set_page_config(
+    page_title="Match Predictor",
+    page_icon="⚽",
+    layout="wide"
+)
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = BASE_DIR / "data" / "raw"
+
+
+@st.cache_data
+def load_matches(shortcut):
+    records = []
+
+    for file in sorted(DATA_DIR.glob(f"{shortcut}_*.json")):
+        with open(file, "r", encoding="utf-8") as f:
+            matches = json.load(f)
+
+        for match in matches:
+            if not match.get("matchIsFinished"):
+                continue
+
+            results = match.get("matchResults") or []
+
+            final_result = next(
+                (
+                    r for r in results
+                    if r.get("resultTypeKind") == "After90Minutes"
+                ),
+                None
+            )
+
+            if final_result is None and results:
+                final_result = max(
+                    results,
+                    key=lambda r: r.get("resultOrderID", 0)
+                )
+
+            if final_result is None:
+                continue
+
+            hg = final_result.get("pointsTeam1")
+            ag = final_result.get("pointsTeam2")
+
+            if hg is None or ag is None:
+                continue
+
+            records.append({
+                "season": match.get("leagueSeason"),
+                "home_team": (match.get("team1") or {}).get(
+                    "teamName", "Unknown"
+                ),
+                "away_team": (match.get("team2") or {}).get(
+                    "teamName", "Unknown"
+                ),
+                "home_goals": int(hg),
+                "away_goals": int(ag)
+            })
+
+    return pd.DataFrame(records)
+
 
 st.title("⚽ Match Predictor")
-st.caption("Elo-based football match prediction and probability analysis")
+st.caption("Historical performance-based football match prediction")
+st.divider()
 
-@st.cache_data(ttl=300)
-def get_teams():
-    return pd.read_sql(text("""
-        SELECT team_id, team_name
-        FROM dim_team
-        ORDER BY team_name
-    """), engine)
+league = st.selectbox(
+    "Select League",
+    ["Bundesliga", "2. Bundesliga"]
+)
 
-@st.cache_data(ttl=300)
-def get_ratings():
-    return pd.read_sql(text("""
-        SELECT DISTINCT ON (e.team_id)
-            e.team_id,
-            e.rating_after
-        FROM elo_rating e
-        ORDER BY e.team_id, e.match_id DESC
-    """), engine)
+shortcut = "bl1" if league == "Bundesliga" else "bl2"
+matches = load_matches(shortcut)
 
-try:
-    teams = get_teams()
-    ratings = get_ratings()
+if matches.empty:
+    st.error("No match data found.")
+    st.stop()
 
-    team_rating = dict(zip(
-        ratings.team_id,
-        ratings.rating_after.astype(float)
-    ))
+teams = sorted(
+    set(matches["home_team"]) | set(matches["away_team"])
+)
 
-    st.markdown("### Select Match")
+st.markdown("### Select Match")
 
-    c1, c2 = st.columns(2)
+c1, c2 = st.columns(2)
 
-    with c1:
-        home_team = st.selectbox(
-            "Home Team",
-            teams.team_name.tolist(),
-            index=0
-        )
+with c1:
+    home_team = st.selectbox("Home Team", teams)
 
-    with c2:
-        away_options = [
-            t for t in teams.team_name.tolist()
-            if t != home_team
-        ]
-        away_team = st.selectbox(
-            "Away Team",
-            away_options,
-            index=0
-        )
+with c2:
+    away_options = [t for t in teams if t != home_team]
+    away_team = st.selectbox("Away Team", away_options)
 
-    home_id = int(
-        teams.loc[teams.team_name == home_team, "team_id"].iloc[0]
-    )
-    away_id = int(
-        teams.loc[teams.team_name == away_team, "team_id"].iloc[0]
+# Calculate historical performance
+team_stats = {}
+
+for team in teams:
+    home = matches[matches["home_team"] == team]
+    away = matches[matches["away_team"] == team]
+
+    played = len(home) + len(away)
+
+    wins = (
+        int((home["home_goals"] > home["away_goals"]).sum())
+        + int((away["away_goals"] > away["home_goals"]).sum())
     )
 
-    home_rating = team_rating.get(home_id, 1500.0)
-    away_rating = team_rating.get(away_id, 1500.0)
-
-    st.divider()
-
-    st.markdown("### Elo Rating Comparison")
-
-    a, b = st.columns(2)
-
-    a.metric(home_team, f"{home_rating:.1f}")
-    b.metric(away_team, f"{away_rating:.1f}")
-
-    # Elo expected score with 60-point home advantage
-    home_expected = 1 / (
-        1 + 10 ** ((away_rating - (home_rating + 60)) / 400)
+    draws = (
+        int((home["home_goals"] == home["away_goals"]).sum())
+        + int((away["away_goals"] == away["home_goals"]).sum())
     )
 
-    away_expected = 1 - home_expected
+    team_stats[team] = {
+        "played": played,
+        "wins": wins,
+        "draws": draws,
+        "points": wins * 3 + draws
+    }
 
-    # Approximate draw probability based on Elo balance
-    draw_probability = max(
-        0.15,
-        0.28 - abs(home_expected - 0.5) * 0.25
-    )
+home_stats = team_stats[home_team]
+away_stats = team_stats[away_team]
 
-    home_probability = (1 - draw_probability) * home_expected
-    away_probability = (1 - draw_probability) * away_expected
+if home_stats["played"] == 0 or away_stats["played"] == 0:
+    st.warning("Not enough historical data for prediction.")
+    st.stop()
 
-    total = (
-        home_probability +
-        draw_probability +
+# Historical points per match
+home_ppm = home_stats["points"] / home_stats["played"]
+away_ppm = away_stats["points"] / away_stats["played"]
+
+st.divider()
+st.markdown("### Historical Performance Comparison")
+
+a, b = st.columns(2)
+
+a.metric(
+    home_team,
+    f"{home_ppm:.2f} points/match",
+    f"{home_stats['wins']} wins"
+)
+
+b.metric(
+    away_team,
+    f"{away_ppm:.2f} points/match",
+    f"{away_stats['wins']} wins"
+)
+
+# Simple probability estimate with home advantage
+home_strength = home_ppm + 0.35
+away_strength = away_ppm
+
+difference = home_strength - away_strength
+
+home_probability = 1 / (
+    1 + 10 ** (-difference / 2)
+)
+
+draw_probability = max(
+    0.18,
+    0.30 - abs(home_probability - 0.5) * 0.25
+)
+
+home_probability = (1 - draw_probability) * home_probability
+away_probability = (1 - draw_probability) * (1 - (
+    home_probability / (1 - draw_probability)
+))
+
+total = home_probability + draw_probability + away_probability
+
+home_probability = home_probability / total * 100
+draw_probability = draw_probability / total * 100
+away_probability = away_probability / total * 100
+
+st.divider()
+st.markdown("### Match Outcome Prediction")
+
+x, y, z = st.columns(3)
+
+x.metric("Home Win", f"{home_probability:.1f}%")
+y.metric("Draw", f"{draw_probability:.1f}%")
+z.metric("Away Win", f"{away_probability:.1f}%")
+
+prediction_data = pd.DataFrame({
+    "Outcome": ["Home Win", "Draw", "Away Win"],
+    "Probability": [
+        home_probability,
+        draw_probability,
         away_probability
-    )
-
-    home_probability = home_probability / total * 100
-    draw_probability = draw_probability / total * 100
-    away_probability = away_probability / total * 100
-
-    st.divider()
-    st.markdown("### Match Outcome Prediction")
-
-    x, y, z = st.columns(3)
-
-    x.metric("Home Win", f"{home_probability:.1f}%")
-    y.metric("Draw", f"{draw_probability:.1f}%")
-    z.metric("Away Win", f"{away_probability:.1f}%")
-
-    prediction_data = pd.DataFrame({
-        "Outcome": ["Home Win", "Draw", "Away Win"],
-        "Probability": [
-            home_probability,
-            draw_probability,
-            away_probability
-        ]
-    })
-
-    fig = px.bar(
-        prediction_data,
-        x="Outcome",
-        y="Probability",
-        color="Outcome",
-        text_auto=".1f",
-        color_discrete_map={
-            "Home Win": "#00D68F",
-            "Draw": "#64748B",
-            "Away Win": "#3B82F6"
-        }
-    )
-
-    fig.update_layout(
-        paper_bgcolor="#111C2E",
-        plot_bgcolor="#111C2E",
-        font_color="#F1F5F9",
-        yaxis_title="Probability (%)",
-        xaxis_title="Match Result",
-        showlegend=False
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    winner = prediction_data.loc[
-        prediction_data.Probability.idxmax(), "Outcome"
     ]
+})
 
-    st.success(f"Highest predicted outcome: {winner}")
+fig = px.bar(
+    prediction_data,
+    x="Outcome",
+    y="Probability",
+    color="Outcome",
+    text_auto=".1f",
+    color_discrete_map={
+        "Home Win": "#00D68F",
+        "Draw": "#64748B",
+        "Away Win": "#3B82F6"
+    }
+)
 
-    st.info(
-        "Note: These are approximate Elo-based probabilities, "
-        "not calibrated probabilities from a trained prediction model. "
-        "The latest stored Elo ratings are used."
-    )
+fig.update_layout(
+    paper_bgcolor="#111C2E",
+    plot_bgcolor="#111C2E",
+    font_color="#F1F5F9",
+    yaxis_title="Probability (%)",
+    xaxis_title="Match Result",
+    showlegend=False
+)
 
-except Exception as e:
-    st.error(f"Prediction page error: {e}")
+st.plotly_chart(fig, use_container_width=True)
+
+winner = prediction_data.loc[
+    prediction_data["Probability"].idxmax(),
+    "Outcome"
+]
+
+st.success(f"Highest predicted outcome: {winner}")
+
+st.info(
+    "Note: Predictions are approximate estimates based on historical "
+    "points per match and a home advantage adjustment. "
+    "They are not calibrated probabilities from a trained ML model."
+)
+
+st.caption("Source: OpenLigaDB JSON match history")

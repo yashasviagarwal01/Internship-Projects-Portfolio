@@ -1,14 +1,9 @@
-
-import sys
+import json
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import streamlit as st
 import pandas as pd
 import plotly.express as px
-from sqlalchemy import text
-from src.db_connection import engine
 
 st.set_page_config(
     page_title="Team Analytics",
@@ -16,12 +11,66 @@ st.set_page_config(
     layout="wide"
 )
 
-# HEADER
+BASE_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = BASE_DIR / "data" / "raw"
+
+
+@st.cache_data
+def load_matches(shortcut):
+    records = []
+
+    for file in sorted(DATA_DIR.glob(f"{shortcut}_*.json")):
+        with open(file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        for match in data:
+            if not match.get("matchIsFinished"):
+                continue
+
+            results = match.get("matchResults") or []
+
+            final_result = next(
+                (
+                    r for r in results
+                    if r.get("resultTypeKind") == "After90Minutes"
+                ),
+                None
+            )
+
+            if final_result is None and results:
+                final_result = max(
+                    results,
+                    key=lambda r: r.get("resultOrderID", 0)
+                )
+
+            if final_result is None:
+                continue
+
+            home_goals = final_result.get("pointsTeam1")
+            away_goals = final_result.get("pointsTeam2")
+
+            if home_goals is None or away_goals is None:
+                continue
+
+            team1 = match.get("team1") or {}
+            team2 = match.get("team2") or {}
+
+            records.append({
+                "season": match.get("leagueSeason"),
+                "home_team": team1.get("teamName", "Unknown"),
+                "away_team": team2.get("teamName", "Unknown"),
+                "home_goals": int(home_goals),
+                "away_goals": int(away_goals),
+                "date": match.get("matchDateTimeUTC")
+            })
+
+    return pd.DataFrame(records)
+
+
 st.title("📊 Team Analytics")
 st.caption("Detailed team performance and match statistics")
 st.divider()
 
-# FILTERS
 c1, c2 = st.columns(2)
 
 with c1:
@@ -31,117 +80,85 @@ with c1:
     )
 
 with c2:
-    season = st.selectbox(
-        "Select Season",
-        list(range(2025, 2009, -1))
+    shortcut = "bl1" if league == "Bundesliga" else "bl2"
+    matches = load_matches(shortcut)
+
+    if matches.empty:
+        st.warning("No completed match data available.")
+        st.stop()
+
+    seasons = sorted(
+        matches["season"].dropna().astype(int).unique(),
+        reverse=True
     )
 
-shortcut = "bl1" if league == "Bundesliga" else "bl2"
+    season = st.selectbox("Select Season", seasons)
 
-# LOAD TEAMS
-try:
-    teams = pd.read_sql(
-        text("SELECT team_id, team_name FROM dim_team ORDER BY team_name"),
-        engine
-    )
-
-    matches = pd.read_sql(
-        text("""
-            SELECT
-                home_team_id,
-                away_team_id,
-                home_goals_ft,
-                away_goals_ft,
-                kickoff_utc
-            FROM fact_match
-            WHERE league_shortcut = :league
-              AND season_start_year = :season
-              AND is_finished = TRUE
-              AND home_goals_ft IS NOT NULL
-              AND away_goals_ft IS NOT NULL
-        """),
-        engine,
-        params={"league": shortcut, "season": season}
-    )
-
-except Exception as e:
-    st.error("Database error")
-    st.exception(e)
-    st.stop()
+matches = matches[
+    matches["season"].astype(int) == int(season)
+].copy()
 
 if matches.empty:
-    st.warning("No completed match data available for this season.")
+    st.warning("No completed matches available for this season.")
     st.stop()
 
-team_map = dict(zip(teams.team_id, teams.team_name))
-
-matches["home_team"] = matches.home_team_id.map(team_map)
-matches["away_team"] = matches.away_team_id.map(team_map)
-
 team_names = sorted(
-    set(matches.home_team.dropna()) |
-    set(matches.away_team.dropna())
+    set(matches["home_team"]) | set(matches["away_team"])
 )
 
 selected_team = st.selectbox("Choose Team", team_names)
 
-# TEAM MATCHES
 team_matches = matches[
-    (matches.home_team == selected_team) |
-    (matches.away_team == selected_team)
+    (matches["home_team"] == selected_team) |
+    (matches["away_team"] == selected_team)
 ].copy()
 
 team_matches["is_home"] = (
-    team_matches.home_team == selected_team
+    team_matches["home_team"] == selected_team
 )
 
 team_matches["team_goals"] = team_matches.apply(
-    lambda r: r.home_goals_ft if r.is_home
-    else r.away_goals_ft,
+    lambda r: r["home_goals"] if r["is_home"]
+    else r["away_goals"],
     axis=1
 )
 
 team_matches["opponent_goals"] = team_matches.apply(
-    lambda r: r.away_goals_ft if r.is_home
-    else r.home_goals_ft,
+    lambda r: r["away_goals"] if r["is_home"]
+    else r["home_goals"],
     axis=1
 )
 
 team_matches["result"] = team_matches.apply(
-    lambda r: "Win" if r.team_goals > r.opponent_goals
-    else ("Draw" if r.team_goals == r.opponent_goals else "Loss"),
+    lambda r: "Win" if r["team_goals"] > r["opponent_goals"]
+    else ("Draw" if r["team_goals"] == r["opponent_goals"] else "Loss"),
     axis=1
 )
 
-# KPI CALCULATIONS
 played = len(team_matches)
-wins = int((team_matches.result == "Win").sum())
-draws = int((team_matches.result == "Draw").sum())
-losses = int((team_matches.result == "Loss").sum())
+wins = int((team_matches["result"] == "Win").sum())
+draws = int((team_matches["result"] == "Draw").sum())
+losses = int((team_matches["result"] == "Loss").sum())
 
-goals_for = int(team_matches.team_goals.sum())
-goals_against = int(team_matches.opponent_goals.sum())
+goals_for = int(team_matches["team_goals"].sum())
+goals_against = int(team_matches["opponent_goals"].sum())
 goal_difference = goals_for - goals_against
 points = wins * 3 + draws
 
-# TEAM SUMMARY
 st.divider()
 st.subheader(f"⚽ {selected_team}")
 
 a, b, c, d = st.columns(4)
-
 a.metric("Matches Played", played)
 b.metric("Wins", wins)
 c.metric("Points", points)
 d.metric("Goal Difference", f"{goal_difference:+}")
 
 a, b, c = st.columns(3)
-
 a.metric("Goals Scored", goals_for)
 b.metric("Goals Conceded", goals_against)
 c.metric("Win Rate", f"{wins / played * 100:.1f}%" if played else "0%")
 
-# PERFORMANCE CHARTS
 st.divider()
 st.subheader("Performance Analysis")
 
@@ -207,26 +224,25 @@ with right:
 
     st.plotly_chart(fig, use_container_width=True)
 
-# HOME VS AWAY
 st.divider()
 st.subheader("Home vs Away Performance")
 
-home = team_matches[team_matches.is_home]
-away = team_matches[~team_matches.is_home]
+home = team_matches[team_matches["is_home"]]
+away = team_matches[~team_matches["is_home"]]
 
 comparison = pd.DataFrame({
     "Venue": ["Home", "Away"],
     "Goals Scored": [
-        int(home.team_goals.sum()),
-        int(away.team_goals.sum())
+        int(home["team_goals"].sum()),
+        int(away["team_goals"].sum())
     ],
     "Goals Conceded": [
-        int(home.opponent_goals.sum()),
-        int(away.opponent_goals.sum())
+        int(home["opponent_goals"].sum()),
+        int(away["opponent_goals"].sum())
     ],
     "Wins": [
-        int((home.result == "Win").sum()),
-        int((away.result == "Win").sum())
+        int((home["result"] == "Win").sum()),
+        int((away["result"] == "Win").sum())
     ]
 })
 
@@ -236,31 +252,31 @@ st.dataframe(
     hide_index=True
 )
 
-# MATCH HISTORY
 st.divider()
 st.subheader("Team Match History")
 
 history = team_matches.copy()
 
 history["Opponent"] = history.apply(
-    lambda r: r.away_team if r.is_home else r.home_team,
+    lambda r: r["away_team"] if r["is_home"] else r["home_team"],
     axis=1
 )
 
 history["Score"] = (
-    history.team_goals.astype(int).astype(str)
+    history["team_goals"].astype(int).astype(str)
     + " - "
-    + history.opponent_goals.astype(int).astype(str)
+    + history["opponent_goals"].astype(int).astype(str)
 )
 
-history["Venue"] = history.is_home.map({
+history["Venue"] = history["is_home"].map({
     True: "Home",
     False: "Away"
 })
 
 history["Date"] = pd.to_datetime(
-    history.kickoff_utc,
-    errors="coerce"
+    history["date"],
+    errors="coerce",
+    utc=True
 )
 
 history = history.sort_values("Date", ascending=False)
@@ -272,3 +288,5 @@ st.dataframe(
     use_container_width=True,
     hide_index=True
 )
+
+st.caption("Source: OpenLigaDB JSON files")

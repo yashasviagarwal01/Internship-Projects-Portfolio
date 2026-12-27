@@ -1,19 +1,65 @@
-
-import sys
+import json
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
-import streamlit as st
 import pandas as pd
-from sqlalchemy import text
-from src.db_connection import engine
+import streamlit as st
 
 st.set_page_config(
     page_title="League Table | Bundesliga",
     page_icon="🏆",
     layout="wide"
 )
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = BASE_DIR / "data" / "raw"
+
+
+@st.cache_data
+def load_matches(shortcut):
+    records = []
+
+    files = sorted(DATA_DIR.glob(f"{shortcut}_*.json"))
+
+    for file in files:
+        with open(file, "r", encoding="utf-8") as f:
+            matches = json.load(f)
+
+        for match in matches:
+            if not match.get("matchIsFinished"):
+                continue
+
+            results = match.get("matchResults") or []
+
+            final_result = next(
+                (
+                    result for result in results
+                    if result.get("resultTypeKind") == "After90Minutes"
+                ),
+                None
+            )
+
+            if final_result is None:
+                continue
+
+            home_goals = final_result.get("pointsTeam1")
+            away_goals = final_result.get("pointsTeam2")
+
+            if home_goals is None or away_goals is None:
+                continue
+
+            team1 = match.get("team1") or {}
+            team2 = match.get("team2") or {}
+
+            records.append({
+                "season": match.get("leagueSeason"),
+                "home_team": team1.get("teamName", "Unknown"),
+                "away_team": team2.get("teamName", "Unknown"),
+                "home_goals": int(home_goals),
+                "away_goals": int(away_goals)
+            })
+
+    return pd.DataFrame(records)
+
 
 st.title("🏆 League Table")
 st.caption("Bundesliga standings and team performance")
@@ -24,91 +70,97 @@ league = st.selectbox(
     ["Bundesliga", "2. Bundesliga"]
 )
 
-season = st.selectbox(
-    "Select Season",
-    list(range(2025, 2009, -1))
-)
-
 shortcut = "bl1" if league == "Bundesliga" else "bl2"
 
-query = text("""
-WITH results AS (
-    SELECT
-        home_team_id AS team_id,
-        home_goals_ft AS gf,
-        away_goals_ft AS ga,
-        CASE WHEN home_goals_ft > away_goals_ft THEN 3
-             WHEN home_goals_ft = away_goals_ft THEN 1
-             ELSE 0 END AS points,
-        CASE WHEN home_goals_ft > away_goals_ft THEN 1 ELSE 0 END AS won,
-        CASE WHEN home_goals_ft = away_goals_ft THEN 1 ELSE 0 END AS drawn,
-        CASE WHEN home_goals_ft < away_goals_ft THEN 1 ELSE 0 END AS lost
-    FROM fact_match
-    WHERE league_shortcut = :league
-      AND season_start_year = :season
-      AND is_finished = TRUE
-      AND home_goals_ft IS NOT NULL
+matches = load_matches(shortcut)
 
-    UNION ALL
+if matches.empty:
+    st.error("No completed match data found.")
+    st.stop()
 
-    SELECT
-        away_team_id AS team_id,
-        away_goals_ft AS gf,
-        home_goals_ft AS ga,
-        CASE WHEN away_goals_ft > home_goals_ft THEN 3
-             WHEN away_goals_ft = home_goals_ft THEN 1
-             ELSE 0 END AS points,
-        CASE WHEN away_goals_ft > home_goals_ft THEN 1 ELSE 0 END AS won,
-        CASE WHEN away_goals_ft = home_goals_ft THEN 1 ELSE 0 END AS drawn,
-        CASE WHEN away_goals_ft < home_goals_ft THEN 1 ELSE 0 END AS lost
-    FROM fact_match
-    WHERE league_shortcut = :league
-      AND season_start_year = :season
-      AND is_finished = TRUE
-      AND away_goals_ft IS NOT NULL
+seasons = sorted(
+    matches["season"].dropna().astype(int).unique(),
+    reverse=True
 )
-SELECT
-    t.team_name AS "Team",
-    COUNT(*) AS "Played",
-    SUM(r.won) AS "Won",
-    SUM(r.drawn) AS "Drawn",
-    SUM(r.lost) AS "Lost",
-    SUM(r.gf) AS "GF",
-    SUM(r.ga) AS "GA",
-    SUM(r.gf-r.ga) AS "GD",
-    SUM(r.points) AS "Points"
-FROM results r
-JOIN dim_team t ON t.team_id = r.team_id
-GROUP BY t.team_name
-ORDER BY "Points" DESC, "GD" DESC, "GF" DESC
-""")
 
-try:
-    df = pd.read_sql(
-        query,
-        engine,
-        params={"league": shortcut, "season": season}
+season = st.selectbox("Select Season", seasons)
+
+df = matches[matches["season"] == season].copy()
+
+if df.empty:
+    st.warning("No completed matches available for this season.")
+    st.stop()
+
+standings = {}
+
+def add_result(team, gf, ga):
+    if team not in standings:
+        standings[team] = {
+            "Played": 0,
+            "Won": 0,
+            "Drawn": 0,
+            "Lost": 0,
+            "GF": 0,
+            "GA": 0,
+            "Points": 0
+        }
+
+    row = standings[team]
+    row["Played"] += 1
+    row["GF"] += gf
+    row["GA"] += ga
+
+    if gf > ga:
+        row["Won"] += 1
+        row["Points"] += 3
+    elif gf == ga:
+        row["Drawn"] += 1
+        row["Points"] += 1
+    else:
+        row["Lost"] += 1
+
+
+for _, match in df.iterrows():
+    add_result(
+        match["home_team"],
+        match["home_goals"],
+        match["away_goals"]
     )
 
-    if df.empty:
-        st.warning("No completed match data available.")
-    else:
-        first, second, third = st.columns(3)
+    add_result(
+        match["away_team"],
+        match["away_goals"],
+        match["home_goals"]
+    )
 
-        first.metric("Teams", len(df))
-        second.metric("Matches Played", int(df["Played"].sum() / 2))
-        third.metric("Total Goals", int(df["GF"].sum()))
+table = pd.DataFrame.from_dict(standings, orient="index")
+table.index.name = "Team"
+table = table.reset_index()
 
-        df.index = range(1, len(df) + 1)
-        df.index.name = "Position"
+table["GD"] = table["GF"] - table["GA"]
 
-        st.subheader(f"{league} — {season}/{str(season+1)[-2:]}")
-        st.dataframe(
-            df,
-            use_container_width=True,
-            height=650
-        )
+table = table.sort_values(
+    ["Points", "GD", "GF"],
+    ascending=False
+).reset_index(drop=True)
 
-except Exception as e:
-    st.error("Unable to load league table.")
-    st.exception(e)
+table.insert(0, "Position", range(1, len(table) + 1))
+
+first, second, third = st.columns(3)
+
+first.metric("Teams", len(table))
+second.metric("Matches Played", len(df))
+third.metric("Total Goals", int(table["GF"].sum()))
+
+st.divider()
+
+st.subheader(f"{league} — {season}/{str(season + 1)[-2:]}")
+
+st.dataframe(
+    table,
+    use_container_width=True,
+    height=650,
+    hide_index=True
+)
+
+st.caption("Source: OpenLigaDB JSON files | Standings calculated using match results.")
