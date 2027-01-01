@@ -24,7 +24,8 @@ Through these projects, I aim to apply technical concepts to real-world datasets
 | 04 | [🏡 Real Estate Investment Advisor](./Real-Estate-Investment-Advisor/) · [Live App](https://estateiq-real-estate-advisor.streamlit.app/) | Python, Pandas, Scikit-learn, MLflow, Streamlit, Plotly | ✅ Completed |
 | 05 | [🚖 OLA Ride Insights](./05_OLA-Ride-Insights/) · [Live Dashboard](https://ola-business-insights.streamlit.app/) | Python, SQL Server, Power BI, Streamlit | ✅ Completed |
 | 06 | [🌍 Tourism Experience Analytics](./06_Tourism-Experience-Analytics/) · [Live App](https://tourism-ml-dashboard.streamlit.app/) · [Hugging Face Model](https://huggingface.co/yashasvi02/tourism-experience-model) | Python, Pandas, Scikit-learn, Machine Learning, Streamlit, Plotly | ✅ Completed |
-| 07 | [⚽ Bundesliga Match Intelligence](./07_Bundesliga-Match-Intelligence/) · [Live Dashboard](https://bundesliga-insights-yashasvi.streamlit.app/) | Python, Pandas, PostgreSQL, SQL, Streamlit, Plotly | ✅ Completed |
+| 07 | [⚽ Bundesliga Match Intelligence](./07_Bundesliga-Match-Intelligence/) · [Live Dashboard](https://bundesliga-insights-yashasvi.streamlit.app/) | Python, Pandas, JSON, Streamlit, Plotly | ✅ Completed |
+| 08 | [🌍 Climate and Air Quality Germany](./08_Climate-and-Air-Quality-Germany/) · [Live Dashboard](https://climatric-germany.streamlit.app/) | Python, Pandas, NumPy, Streamlit, Plotly, Open-Meteo | ✅ Completed |
 
 ---
 
@@ -53,3 +54,18 @@ Through these projects, I aim to apply technical concepts to real-world datasets
 Through these projects, I aim to:
 
 - Apply classroom knowledge to practical problems.
+- Work with real-world datasets.
+- Develop analytical and problem-solving skills.
+- Build interactive dashboards and data-driven applications.
+- Continuously improve my technical knowledge.
+
+---
+
+## 🔗 Connect With Me
+
+- **GitHub:** [yashasviagarwal01](https://github.com/yashasviagarwal01)
+- **LinkedIn:** [Yashasvi Agarwal](https://linkedin.com/in/yashasvi-agarwal-3454a4324/)
+
+---
+
+⭐ Thank you for visiting my portfolio!
